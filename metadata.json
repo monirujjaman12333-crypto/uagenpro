@@ -1,8 +1,0 @@
-{
-  "name": "User Agent Generator",
-  "description": "Professional User-Agent generation engine with country phone number generator, 100+ premium CPA/affiliate landing pages, photo resizing tools, and an interactive offer directory.",
-  "requestFramePermissions": [],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
-}
