@@ -1,0 +1,198 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Global safety net (Default-deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Check if the user has an admin role
+    function isAdmin() {
+      return request.auth != null && (
+        request.auth.token.email == 'mdmuinali2006@gmail.com' ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+      );
+    }
+
+    // Check if the user has a sub-admin role
+    function isSubAdmin() {
+      return request.auth != null && 
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'sub-admin';
+    }
+
+    // User Collection Rules
+    match /users/{userId} {
+      
+      // Allow reading user profiles if logged in and reading own profile or if the requester is an admin or sub-admin
+      allow read: if request.auth != null && (
+        request.auth.uid == userId || 
+        isAdmin() || 
+        isSubAdmin()
+      );
+
+      // Allow registration profile creation
+      allow create: if request.auth != null && (
+        // Case 1: User creating their own profile during registration
+        (request.auth.uid == userId &&
+         request.resource.data.uid == userId &&
+         (request.auth.token.get('email', '') == '' || request.resource.data.email == request.auth.token.email) &&
+         (
+           // Bootstrapped Primary Admin auto-approved
+           (request.resource.data.email == 'mdmuinali2006@gmail.com' && 
+            request.resource.data.role == 'admin' && 
+            request.resource.data.status == 'approved' &&
+            (!request.resource.data.keys().contains('credits') || (request.resource.data.credits is int && request.resource.data.credits == 0))) 
+           || 
+           // Standard register default values (credits must start at 0 if provided)
+           (request.resource.data.role == 'user' && 
+            request.resource.data.status == 'pending' &&
+            (!request.resource.data.keys().contains('credits') || (request.resource.data.credits is int && request.resource.data.credits == 0)))
+         )
+        ) ||
+        // Case 2: Admin or Sub-Admin creating a user profile
+        isAdmin() || 
+        isSubAdmin()
+      );
+
+      // Update operations partitioned by privilege tier
+      allow update: if request.auth != null && (
+        // Tier 1: Super Admin can update any field (change role, status, expiry, credits, etc.)
+        isAdmin() || 
+        
+        // Tier 2: Sub-Admins can approve, renew, ban/unban, reject, or manage credits for non-self users
+        (isSubAdmin() && 
+         request.auth.uid != userId &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+           'status', 'approvedAt', 'expiryDate', 'durationDays', 'lastRenewedAt', 'bannedAt', 'credits'
+         ]) &&
+         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['credits']) ||
+          (request.resource.data.credits is int && request.resource.data.credits >= 0))) ||
+         
+        // Tier 3: Standard user can modify their own name, expire themselves, or deduct their own credits (never increase)
+        (request.auth.uid == userId && 
+         !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role']) &&
+         (
+           !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status']) ||
+           request.resource.data.status == 'expired'
+         ) &&
+         (
+           !request.resource.data.diff(resource.data).affectedKeys().hasAny(['credits']) ||
+           (request.resource.data.credits is int &&
+            request.resource.data.credits >= 0 &&
+            request.resource.data.credits <= resource.data.get('credits', 0))
+         )
+        )
+      );
+
+      // Allow deletion strictly for admin or sub-admin
+      allow delete: if isAdmin() || isSubAdmin();
+    }
+
+    // Helper for validating ticker document shape
+    function isValidTicker(data) {
+      return data.keys().hasAll(['text', 'enabled', 'updatedAt', 'updatedBy']) &&
+        data.keys().size() == 4 &&
+        data.text is string &&
+        data.text.size() <= 1000 &&
+        data.enabled is bool &&
+        data.updatedBy is string &&
+        data.updatedBy == request.auth.uid;
+    }
+
+    // Settings Collection Rules (for Ticker configurations, etc.)
+    match /settings/{settingId} {
+      allow read: if request.auth != null;
+      
+      allow create, update: if (isAdmin() || isSubAdmin()) && 
+        isValidTicker(request.resource.data) &&
+        request.resource.data.updatedAt == request.time;
+        
+      allow delete: if isAdmin() || isSubAdmin();
+    }
+
+    // User Offers Collection Rules (Per-user landing page overrides)
+    match /user_offers/{docId} {
+      allow read: if true; // Allow public access to read overrides for shared landing page links
+      allow write: if request.auth != null && (
+        (request.resource != null && 
+         request.resource.data.userId == request.auth.uid && 
+         docId == request.auth.uid + "_" + request.resource.data.offerId) ||
+        (resource != null && 
+         resource.data.userId == request.auth.uid)
+      );
+    }
+
+    // Helper for validating offer landing page shape
+    function isValidOfferLandingPage(data) {
+      return data.keys().hasAll(['title', 'code', 'category', 'createdAt']) &&
+        data.title is string && data.title.size() <= 500 &&
+        data.code is string && data.code.size() <= 10000000 &&
+        data.category is string && data.category.size() <= 100 &&
+        (data.createdAt is int || data.createdAt is float) &&
+        (!data.keys().contains('thumbnail') || data.thumbnail == null || (data.thumbnail is string && data.thumbnail.size() <= 10000000)) &&
+        (!data.keys().contains('order') || data.order is int);
+    }
+
+    // Global Landing Pages Collection Rules (Root level, used by OfferDirectory.tsx)
+    match /landing_pages/{pageId} {
+      allow read: if true; // Allow public access to view landing page HTML for shared links
+      allow create, update: if request.auth != null && (isAdmin() || isSubAdmin()) && isValidOfferLandingPage(request.resource.data);
+      allow delete: if request.auth != null && (isAdmin() || isSubAdmin());
+    }
+
+    function isValidSavedCardId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSavedIdentity(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'cardName', 'siteUrl', 'email',
+          'firstName', 'lastName', 'fullName', 'gender',
+          'username', 'password', 'countryCode', 'countryName',
+          'savedAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'cardName', 'siteUrl', 'email', 'note',
+          'firstName', 'lastName', 'fullName', 'gender',
+          'username', 'password', 'countryCode', 'countryName',
+          'savedAt', 'updatedAt'
+        ]) &&
+        data.userId is string && data.userId == request.auth.uid &&
+        data.id is string && data.id.size() <= 128 &&
+        data.cardName is string && data.cardName.size() >= 1 && data.cardName.size() <= 160 &&
+        data.siteUrl is string && data.siteUrl.size() <= 500 &&
+        data.email is string && data.email.size() <= 200 &&
+        (!data.keys().contains('note') || (data.note is string && data.note.size() <= 1000)) &&
+        data.firstName is string && data.firstName.size() <= 120 &&
+        data.lastName is string && data.lastName.size() <= 120 &&
+        data.fullName is string && data.fullName.size() <= 240 &&
+        data.gender in ['male', 'female'] &&
+        data.username is string && data.username.size() <= 120 &&
+        data.password is string && data.password.size() <= 128 &&
+        data.countryCode is string && data.countryCode.size() <= 16 &&
+        data.countryName is string && data.countryName.size() <= 120 &&
+        data.savedAt is string && data.savedAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    // User Saved Identity History Cards
+    match /saved_identities/{cardId} {
+      allow get: if request.auth != null && isValidSavedCardId(cardId) && resource.data.userId == request.auth.uid;
+      allow list: if request.auth != null && resource.data.userId == request.auth.uid;
+      allow create: if request.auth != null &&
+        isValidSavedCardId(cardId) &&
+        isValidSavedIdentity(request.resource.data);
+      allow update: if request.auth != null &&
+        isValidSavedCardId(cardId) &&
+        resource.data.userId == request.auth.uid &&
+        isValidSavedIdentity(request.resource.data) &&
+        request.resource.data.userId == resource.data.userId &&
+        request.resource.data.savedAt == resource.data.savedAt &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'cardName', 'siteUrl', 'email', 'note', 'updatedAt'
+        ]);
+      allow delete: if request.auth != null && isValidSavedCardId(cardId) && resource.data.userId == request.auth.uid;
+    }
+  }
+}
