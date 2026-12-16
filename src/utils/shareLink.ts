@@ -5,6 +5,30 @@ import { db } from '../lib/firebase';
 const ID_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 const ID_LENGTH = 10;
 
+// Main site domain. Landing page links become  https://<page-name>[-<id>].<this domain>
+// when the site is opened on this domain (needs the Cloudflare wildcard + Worker setup).
+export const LANDING_BASE_DOMAIN = 'uagenpro.cv';
+// Set to false to go back to path style links (/<page-name>/<id>) without touching anything else.
+export const USE_SUBDOMAIN_LINKS = true;
+
+/** If the current page is <label>.uagenpro.cv (not www) returns the label, otherwise null. */
+export function getLandingHostLabel(): string | null {
+  if (typeof window === 'undefined') return null;
+  const host = window.location.hostname.toLowerCase();
+  const suffix = `.${LANDING_BASE_DOMAIN}`;
+  if (!host.endsWith(suffix)) return null;
+  const label = host.slice(0, -suffix.length);
+  if (!label || label === 'www' || label.includes('.')) return null;
+  return label;
+}
+
+/** True when the app runs on the real site domain, so subdomain links will actually resolve. */
+export function canUseSubdomainLinks(): boolean {
+  if (!USE_SUBDOMAIN_LINKS || typeof window === 'undefined') return false;
+  const host = window.location.hostname.toLowerCase();
+  return host === LANDING_BASE_DOMAIN || host === `www.${LANDING_BASE_DOMAIN}`;
+}
+
 // First path segments the app already uses. A landing page name must never equal one of these.
 export const RESERVED_SLUGS = ['tools', 'admin', 'login', 'view', 'p', 'assets'];
 
@@ -127,6 +151,25 @@ export async function getPublicPath(
   }
   const shortId = await getOrCreateShortId(userId, offerId);
   return `/${slugify(title)}/${shortId}`;
+}
+
+/**
+ * Final link to share:
+ *  - subdomain style (when available):  https://gift-card-offer-k7x2m9qwr4.uagenpro.cv  (user)
+ *                                       https://gift-card-offer.uagenpro.cv              (admin)
+ *  - otherwise path style: https://<site>/<page-name>/<id>  or  https://<site>/<page-name>
+ */
+export async function getPublicUrl(
+  userId: string,
+  offerId: string,
+  title: string,
+  isAdminUser: boolean
+): Promise<string> {
+  const path = await getPublicPath(userId, offerId, title, isAdminUser);
+  if (!canUseSubdomainLinks()) return `${window.location.origin}${path}`;
+  // path is "/slug" (admin) or "/slug/id" (user) -> one hostname label "slug" or "slug-id"
+  const label = path.replace(/^\//, '').replace('/', '-');
+  return `https://${label}.${LANDING_BASE_DOMAIN}`;
 }
 
 /** Readable error text for toasts (shows the real reason instead of a generic failure). */
