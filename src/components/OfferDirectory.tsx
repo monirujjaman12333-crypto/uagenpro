@@ -6,7 +6,7 @@ import { useDropzone } from 'react-dropzone';
 import localforage from 'localforage';
 import { db } from '../lib/firebase';
 import { collection, query, where, onSnapshot, doc, setDoc, deleteDoc, writeBatch, serverTimestamp } from 'firebase/firestore';
-import { getPublicPath, copyTextAsync, describeError } from '../utils/shareLink';
+import { getPublicPath, getPublicUrl, copyTextAsync, describeError } from '../utils/shareLink';
 
 export interface OfferLandingPage {
   id: string;
@@ -281,9 +281,9 @@ export default function OfferDirectory({ onShowToast, onBack, currentUser }: Off
     }
   };
 
-  // Copies the clean public link:
-  //   normal user -> https://<site>/<page-name>/<unique-id>
-  //   admin       -> https://<site>/<page-name>
+  // Copies the public link (own subdomain per landing page when available):
+  //   normal user -> https://<page-name>-<unique-id>.<site>
+  //   admin       -> https://<page-name>.<site>
   const handleCopyShareLink = async (offer: OfferLandingPage) => {
     if (!currentUser?.uid) {
       onShowToast('Please log in to create a shareable link', 'error');
@@ -291,9 +291,7 @@ export default function OfferDirectory({ onShowToast, onBack, currentUser }: Off
     }
     try {
       const displayTitle = overrides[offer.id]?.customTitle || offer.title;
-      const urlPromise = getPublicPath(currentUser.uid, offer.id, displayTitle, isAdmin).then(
-        (path) => `${window.location.origin}${path}`
-      );
+      const urlPromise = getPublicUrl(currentUser.uid, offer.id, displayTitle, isAdmin);
       const url = await copyTextAsync(urlPromise);
       onShowToast(`Link copied: ${url}`, 'success');
     } catch (err) {
