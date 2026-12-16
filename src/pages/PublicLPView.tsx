@@ -6,7 +6,8 @@ import { Loader2, AlertCircle, ArrowLeft } from 'lucide-react';
 
 export default function PublicLPView() {
   const navigate = useNavigate();
-  const { userId, offerId } = useParams<{ userId: string; offerId: string }>();
+  const params = useParams<{ userId?: string; offerId?: string; shortId?: string }>();
+  const shortId = params.shortId;
   const [searchParams] = useSearchParams();
   const isPreview = searchParams.get('preview') === 'true';
 
@@ -18,7 +19,7 @@ export default function PublicLPView() {
     let active = true;
 
     async function fetchLandingPage() {
-      if (!userId || !offerId) {
+      if (!shortId && (!params.userId || !params.offerId)) {
         if (active) {
           setError('Invalid link parameters. Please check the URL.');
           setLoading(false);
@@ -26,12 +27,15 @@ export default function PublicLPView() {
         return;
       }
 
-      const cacheKey = `lp_cache_${userId}_${offerId}`;
+      const cacheKey = shortId
+        ? `lp_cache_s_${shortId}`
+        : `lp_cache_${params.userId}_${params.offerId}`;
       let hasCache = false;
 
       // 1. Try to load cached HTML instantly from Local Storage
       try {
-        const cachedHtml = localStorage.getItem(cacheKey);
+        // Short links always load fresh so edits (title / CTA link) show up immediately.
+        const cachedHtml = shortId ? null : localStorage.getItem(cacheKey);
         if (cachedHtml) {
           if (active) {
             setFormattedHtml(cachedHtml);
@@ -44,6 +48,25 @@ export default function PublicLPView() {
       }
 
       try {
+        // 1b. Resolve short link (/p/<name>/<id>) to the owner + landing page
+        let userId = params.userId as string;
+        let offerId = params.offerId as string;
+        if (shortId) {
+          const linkSnap = await getDoc(doc(db, 'short_links', shortId));
+          if (!linkSnap.exists()) {
+            if (active) {
+              if (!hasCache) {
+                setError('This link is invalid or no longer exists.');
+              }
+              setLoading(false);
+            }
+            return;
+          }
+          const linkData = linkSnap.data();
+          userId = linkData.userId;
+          offerId = linkData.offerId;
+        }
+
         // 2. Fetch Global Landing Page
         const offerDocRef = doc(db, 'landing_pages', offerId);
         const offerDocSnap = await getDoc(offerDocRef);
@@ -128,7 +151,7 @@ export default function PublicLPView() {
               a.setAttribute('href', customCtaLink);
             }
             a.setAttribute('target', '_blank');
-            a.setAttribute('rel', 'noopener noreferrer');
+            a.setAttribute('rel', 'noopener');
           });
 
           // Statically replace onClick handlers of buttons and other common clickable targets
@@ -172,7 +195,7 @@ export default function PublicLPView() {
                   }
                   a.setAttribute('target', '_blank');
                   a.target = '_blank';
-                  a.setAttribute('rel', 'noopener noreferrer');
+                  a.setAttribute('rel', 'noopener');
                 });
 
                 // Configure buttons and non-anchor clickables
@@ -185,7 +208,7 @@ export default function PublicLPView() {
                       btn.setAttribute('href', overrideUrl);
                     }
                     btn.setAttribute('target', '_blank');
-                    btn.setAttribute('rel', 'noopener noreferrer');
+                    btn.setAttribute('rel', 'noopener');
                     return;
                   }
 
@@ -228,7 +251,7 @@ export default function PublicLPView() {
           setFormattedHtml(htmlContent);
           // Cache the fresh formatted HTML
           try {
-            localStorage.setItem(cacheKey, htmlContent);
+            if (!shortId) localStorage.setItem(cacheKey, htmlContent);
           } catch (e) {
             console.warn('Cache write error:', e);
           }
@@ -250,7 +273,7 @@ export default function PublicLPView() {
      return () => {
        active = false;
      };
-   }, [userId, offerId, isPreview]);
+   }, [shortId, params.userId, params.offerId, isPreview]);
  
    useEffect(() => {
      if (!loading && formattedHtml && !error) {
