@@ -1,0 +1,23 @@
+name = "uagen-ai-worker"
+main = "worker.js"
+compatibility_date = "2025-02-01"
+
+# Free built-in Cloudflare Workers AI binding (no API key needed)
+[ai]
+binding = "AI"
+
+# Cloudflare KV namespace for published landing pages (lp:<slug>) and daily limits (rl:<uid>:<date>)
+# Run: npx wrangler kv namespace create LP_KV
+# Then replace the id below with your generated KV namespace ID.
+[[kv_namespaces]]
+binding = "LP_KV"
+id = "REPLACE_WITH_YOUR_LP_KV_NAMESPACE_ID"
+
+[vars]
+FIREBASE_PROJECT_ID = "test-3df62"
+ALLOWED_ORIGIN = "https://uagenpro.cv,https://www.uagenpro.cv"
+# "auto" = uses Gemini automatically if GEMINI_API_KEY secret is set, otherwise uses free Cloudflare Workers AI
+AI_PROVIDER = "auto"
+CF_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+GEMINI_MODEL = "gemini-2.5-flash"
+DAILY_AI_LIMIT = "25"
