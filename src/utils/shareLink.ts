@@ -49,7 +49,7 @@ export async function getOrCreateShortId(userId: string, offerId: string): Promi
   }
 
   let lastError: unknown = null;
-  for (let attempt = 0; attempt < 6; attempt++) {
+  for (let attempt = 0; attempt < 4; attempt++) {
     const shortId = generateShortId();
     try {
       // Create-only: the rules reject this if the id is already taken (collision).
@@ -69,6 +69,73 @@ export async function getOrCreateShortId(userId: string, offerId: string): Promi
     }
   }
   throw lastError ?? new Error('Could not create a short link');
+}
+
+/**
+ * Admin / sub-admin links have NO unique id: just https://site/<page-name>.
+ * The name is reserved for that page (first come, first served; a clash gets -2, -3 ...)
+ * and stays the same afterwards.
+ */
+export async function getOrCreateAdminSlug(
+  userId: string,
+  offerId: string,
+  title: string
+): Promise<string> {
+  const overrideRef = doc(db, 'user_offers', `${userId}_${offerId}`);
+
+  const existing = await getDoc(overrideRef);
+  const existingSlug = existing.exists() ? existing.data().adminSlug : null;
+  if (typeof existingSlug === 'string' && existingSlug.length > 0) {
+    return existingSlug;
+  }
+
+  const base = slugify(title);
+  for (let n = 1; n <= 50; n++) {
+    const candidate = n === 1 ? base : `${base}-${n}`;
+    const taken = await getDoc(doc(db, 'admin_links', candidate));
+    if (taken.exists()) continue;
+    // If this write fails it is a real error (e.g. rules not published), so let it throw.
+    await setDoc(doc(db, 'admin_links', candidate), {
+      userId,
+      offerId,
+      createdAt: serverTimestamp(),
+    });
+    await setDoc(
+      overrideRef,
+      { userId, offerId, adminSlug: candidate, updatedAt: serverTimestamp() },
+      { merge: true }
+    );
+    return candidate;
+  }
+  throw new Error('Could not find a free page name for this link');
+}
+
+/**
+ * Public path for a landing page.
+ *  - normal user: /<page-name>/<unique-id>
+ *  - admin / sub-admin: /<page-name>
+ */
+export async function getPublicPath(
+  userId: string,
+  offerId: string,
+  title: string,
+  isAdminUser: boolean
+): Promise<string> {
+  if (isAdminUser) {
+    const slug = await getOrCreateAdminSlug(userId, offerId, title);
+    return `/${slug}`;
+  }
+  const shortId = await getOrCreateShortId(userId, offerId);
+  return `/${slugify(title)}/${shortId}`;
+}
+
+/** Readable error text for toasts (shows the real reason instead of a generic failure). */
+export function describeError(err: unknown): string {
+  const e = err as { code?: string; message?: string };
+  if (e?.code === 'permission-denied') {
+    return 'Permission denied. Publish the latest firestore.rules in Firebase Console (Firestore > Rules).';
+  }
+  return e?.message || String(err);
 }
 
 /** Final public URL that visitors (and CPA networks) see: https://site/<page-name>/<unique-id> */
