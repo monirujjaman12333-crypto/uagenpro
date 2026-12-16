@@ -1,15 +1,20 @@
 import { useState, useEffect } from 'react';
-import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
+import { useParams, useSearchParams, useNavigate, useLocation } from 'react-router-dom';
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { Loader2, AlertCircle, ArrowLeft } from 'lucide-react';
 
 export default function PublicLPView() {
   const navigate = useNavigate();
-  const params = useParams<{ userId?: string; offerId?: string; shortId?: string }>();
+  const location = useLocation();
+  const params = useParams<{ userId?: string; offerId?: string; shortId?: string; slug?: string }>();
   const shortId = params.shortId;
+  // Admin link: /<page-name> (a slug with no id and no user/offer params)
+  const adminSlug = !params.shortId && !params.userId ? params.slug : undefined;
   const [searchParams] = useSearchParams();
-  const isPreview = searchParams.get('preview') === 'true';
+  // Preview (back button) shows when opened from inside the app, or via the old ?preview=true link.
+  const isPreview =
+    searchParams.get('preview') === 'true' || (location.state as any)?.preview === true;
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -19,7 +24,7 @@ export default function PublicLPView() {
     let active = true;
 
     async function fetchLandingPage() {
-      if (!shortId && (!params.userId || !params.offerId)) {
+      if (!shortId && !adminSlug && (!params.userId || !params.offerId)) {
         if (active) {
           setError('Invalid link parameters. Please check the URL.');
           setLoading(false);
@@ -27,15 +32,15 @@ export default function PublicLPView() {
         return;
       }
 
-      const cacheKey = shortId
-        ? `lp_cache_s_${shortId}`
+      const cacheKey = shortId || adminSlug
+        ? `lp_cache_s_${shortId || adminSlug}`
         : `lp_cache_${params.userId}_${params.offerId}`;
       let hasCache = false;
 
       // 1. Try to load cached HTML instantly from Local Storage
       try {
         // Short links always load fresh so edits (title / CTA link) show up immediately.
-        const cachedHtml = shortId ? null : localStorage.getItem(cacheKey);
+        const cachedHtml = shortId || adminSlug ? null : localStorage.getItem(cacheKey);
         if (cachedHtml) {
           if (active) {
             setFormattedHtml(cachedHtml);
@@ -51,8 +56,10 @@ export default function PublicLPView() {
         // 1b. Resolve short link (/p/<name>/<id>) to the owner + landing page
         let userId = params.userId as string;
         let offerId = params.offerId as string;
-        if (shortId) {
-          const linkSnap = await getDoc(doc(db, 'short_links', shortId));
+        if (shortId || adminSlug) {
+          const linkSnap = await getDoc(
+            doc(db, shortId ? 'short_links' : 'admin_links', (shortId || adminSlug) as string)
+          );
           if (!linkSnap.exists()) {
             if (active) {
               if (!hasCache) {
@@ -251,7 +258,7 @@ export default function PublicLPView() {
           setFormattedHtml(htmlContent);
           // Cache the fresh formatted HTML
           try {
-            if (!shortId) localStorage.setItem(cacheKey, htmlContent);
+            if (!shortId && !adminSlug) localStorage.setItem(cacheKey, htmlContent);
           } catch (e) {
             console.warn('Cache write error:', e);
           }
@@ -273,7 +280,7 @@ export default function PublicLPView() {
      return () => {
        active = false;
      };
-   }, [shortId, params.userId, params.offerId, isPreview]);
+   }, [shortId, adminSlug, params.userId, params.offerId, isPreview]);
  
    useEffect(() => {
      if (!loading && formattedHtml && !error) {
