@@ -30,7 +30,7 @@ export function canUseSubdomainLinks(): boolean {
 }
 
 // First path segments the app already uses. A landing page name must never equal one of these.
-export const RESERVED_SLUGS = ['tools', 'admin', 'login', 'view', 'p', 'assets'];
+export const RESERVED_SLUGS = ['tools', 'admin', 'login', 'view', 'p', 'assets', 'ai'];
 
 /** Turns a landing page title into a URL-friendly name, e.g. "Gift Card $500!" -> "gift-card-500". */
 export function slugify(title: string): string {
