@@ -6,7 +6,7 @@ import { useDropzone } from 'react-dropzone';
 import localforage from 'localforage';
 import { db } from '../lib/firebase';
 import { collection, query, where, onSnapshot, doc, setDoc, deleteDoc, writeBatch, serverTimestamp } from 'firebase/firestore';
-import { getOrCreateShortId, buildShareUrl, copyTextAsync } from '../utils/shareLink';
+import { getPublicPath, copyTextAsync, describeError } from '../utils/shareLink';
 
 export interface OfferLandingPage {
   id: string;
@@ -136,7 +136,7 @@ export default function OfferDirectory({ onShowToast, onBack, currentUser }: Off
     setDeletingId(id);
   };
 
-  const handleOpenPage = (offer: OfferLandingPage) => {
+  const handleOpenPage = async (offer: OfferLandingPage) => {
     try {
       let htmlContent = offer.code;
       const override = currentUser?.uid ? overrides[offer.id] : null;
@@ -261,8 +261,15 @@ export default function OfferDirectory({ onShowToast, onBack, currentUser }: Off
       }
       
       if (currentUser?.uid) {
-        const previewUrl = `/view/${currentUser.uid}/${offer.id}?preview=true`;
-        navigate(previewUrl);
+        const displayTitle = overrides[offer.id]?.customTitle || offer.title;
+        try {
+          // Same clean link as the Share button, so the address bar shows the real public URL.
+          const publicPath = await getPublicPath(currentUser.uid, offer.id, displayTitle, isAdmin);
+          navigate(publicPath, { state: { preview: true } });
+        } catch (linkErr) {
+          console.error('Falling back to preview link:', linkErr);
+          navigate(`/view/${currentUser.uid}/${offer.id}?preview=true`);
+        }
       } else {
         const blob = new Blob([htmlContent], { type: 'text/html' });
         const url = URL.createObjectURL(blob);
@@ -274,7 +281,9 @@ export default function OfferDirectory({ onShowToast, onBack, currentUser }: Off
     }
   };
 
-  // Copies the clean public link: https://<site>/p/<page-name>/<unique-id>
+  // Copies the clean public link:
+  //   normal user -> https://<site>/<page-name>/<unique-id>
+  //   admin       -> https://<site>/<page-name>
   const handleCopyShareLink = async (offer: OfferLandingPage) => {
     if (!currentUser?.uid) {
       onShowToast('Please log in to create a shareable link', 'error');
@@ -282,14 +291,14 @@ export default function OfferDirectory({ onShowToast, onBack, currentUser }: Off
     }
     try {
       const displayTitle = overrides[offer.id]?.customTitle || offer.title;
-      const urlPromise = getOrCreateShortId(currentUser.uid, offer.id).then((shortId) =>
-        buildShareUrl(window.location.origin, displayTitle, shortId)
+      const urlPromise = getPublicPath(currentUser.uid, offer.id, displayTitle, isAdmin).then(
+        (path) => `${window.location.origin}${path}`
       );
       const url = await copyTextAsync(urlPromise);
       onShowToast(`Link copied: ${url}`, 'success');
     } catch (err) {
       console.error('Failed to create share link:', err);
-      onShowToast('Could not create the link. Please try again.', 'error');
+      onShowToast(`Could not create the link: ${describeError(err)}`, 'error');
     }
   };
 
