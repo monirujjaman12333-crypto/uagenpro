@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { Plus, Search, Upload, X, FileCode2, Image as ImageIcon, ExternalLink, Trash2, Edit, GripVertical, Share2 } from 'lucide-react';
 import { useDropzone } from 'react-dropzone';
 import localforage from 'localforage';
 import { db } from '../lib/firebase';
 import { collection, query, where, onSnapshot, doc, setDoc, deleteDoc, writeBatch, serverTimestamp } from 'firebase/firestore';
-import { getPublicUrl, copyTextAsync, describeError } from '../utils/shareLink';
+import { getPublicPath, getPublicUrl, copyTextAsync, describeError } from '../utils/shareLink';
 
 export interface OfferLandingPage {
   id: string;
@@ -25,6 +26,7 @@ interface OfferDirectoryProps {
 }
 
 export default function OfferDirectory({ onShowToast, onBack, currentUser }: OfferDirectoryProps) {
+  const navigate = useNavigate();
   const [offers, setOffers] = useState<OfferLandingPage[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -260,24 +262,13 @@ export default function OfferDirectory({ onShowToast, onBack, currentUser }: Off
       
       if (currentUser?.uid) {
         const displayTitle = overrides[offer.id]?.customTitle || offer.title;
-        // Open the tab immediately (before any await) so the popup blocker doesn't stop it.
-        const newTab = window.open('', '_blank');
         try {
-          // Same link as the Share button: https://<page-name>.uagenpro.cv
-          const publicUrl = await getPublicUrl(currentUser.uid, offer.id, displayTitle, isAdmin);
-          if (newTab) {
-            newTab.location.href = publicUrl;
-          } else {
-            window.open(publicUrl, '_blank');
-          }
+          // Same clean link as the Share button, so the address bar shows the real public URL.
+          const publicPath = await getPublicPath(currentUser.uid, offer.id, displayTitle, isAdmin);
+          navigate(publicPath, { state: { preview: true } });
         } catch (linkErr) {
           console.error('Falling back to preview link:', linkErr);
-          const fallback = `${window.location.origin}/view/${currentUser.uid}/${offer.id}?preview=true`;
-          if (newTab) {
-            newTab.location.href = fallback;
-          } else {
-            window.open(fallback, '_blank');
-          }
+          navigate(`/view/${currentUser.uid}/${offer.id}?preview=true`);
         }
       } else {
         const blob = new Blob([htmlContent], { type: 'text/html' });
