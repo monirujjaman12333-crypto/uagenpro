@@ -123,6 +123,27 @@ service cloud.firestore {
       );
     }
 
+    // Short Links (public CPA links: /p/<page-name>/<unique-id>)
+    // Maps a unique short id -> (owner user, landing page).
+    // - Anyone (no login) can READ ONE link by its exact id, so visitors can open the page.
+    // - Nobody can LIST / scan all links.
+    // - Only a logged-in user can CREATE a link, and only for themselves, for an existing landing page.
+    // - Links are never edited. Only the owner can delete their own link.
+    match /short_links/{shortId} {
+      allow get: if shortId.matches('^[a-z0-9]{6,16}$');
+      allow list: if false;
+      allow create: if request.auth != null &&
+        shortId.matches('^[a-z0-9]{6,16}$') &&
+        request.resource.data.keys().hasOnly(['userId', 'offerId', 'createdAt']) &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.offerId is string &&
+        request.resource.data.offerId.size() <= 128 &&
+        request.resource.data.createdAt == request.time &&
+        exists(/databases/$(database)/documents/landing_pages/$(request.resource.data.offerId));
+      allow update: if false;
+      allow delete: if request.auth != null && resource.data.userId == request.auth.uid;
+    }
+
     // Helper for validating offer landing page shape
     function isValidOfferLandingPage(data) {
       return data.keys().hasAll(['title', 'code', 'category', 'createdAt']) &&
