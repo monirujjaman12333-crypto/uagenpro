@@ -17,6 +17,7 @@ import { auth, db } from './lib/firebase';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { doc, getDoc, setDoc, updateDoc, onSnapshot, runTransaction } from 'firebase/firestore';
 import { isUserExpired } from './utils/userStatus';
+import { RESERVED_SLUGS } from './utils/shareLink';
 
 import { Loader2 } from 'lucide-react';
 
@@ -345,7 +346,14 @@ function AppContent() {
   };
 
   const isLoginPage = location.pathname === '/login';
-  const isPublicView = location.pathname.startsWith('/view/');
+  // Public landing page links: /<page-name>/<unique-id> (also old /view/... and /p/... links)
+  const pathParts = location.pathname.split('/').filter(Boolean);
+  const isShortLink =
+    pathParts.length === 2 && !RESERVED_SLUGS.includes(pathParts[0]);
+  const isPublicView =
+    location.pathname.startsWith('/view/') ||
+    location.pathname.startsWith('/p/') ||
+    isShortLink;
   const isDashboardRoute =
     location.pathname === '/tools' ||
     location.pathname.startsWith('/tools/') ||
@@ -466,6 +474,11 @@ function AppContent() {
       {/* Public Shareable Landing Page View */}
       <Route path="/view/:userId/:offerId" element={<PublicLPView />} />
 
+      {/* Clean public link for CPA traffic: /<page-name>/<unique-id> (no login needed).
+          Existing fixed routes above always win over this one. */}
+      <Route path="/p/:slug/:shortId" element={<PublicLPView />} />
+      <Route path="/:slug/:shortId" element={<PublicLPView />} />
+
       {/* Fallback Catch All redirect */}
       <Route
         path="*"
@@ -482,7 +495,7 @@ function AppContent() {
 
   return (
     <div className="min-h-screen bg-[#0b1326] text-[#dae2fd] font-sans antialiased overflow-x-clip flex flex-col">
-      {!authChecked ? (
+      {!authChecked && !isPublicView ? (
         <div className="flex-grow flex flex-col items-center justify-center min-h-screen">
           <Loader2 className="w-10 h-10 text-[#22d3ee] animate-spin mb-4 shadow-[0_0_15px_rgba(34,211,238,0.2)]" />
           <p className="text-xs text-[#c2c6d6]/60 font-mono tracking-widest uppercase">
