@@ -1,12 +1,11 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { Plus, Search, Upload, X, FileCode2, Image as ImageIcon, ExternalLink, Trash2, Edit, GripVertical, Share2 } from 'lucide-react';
 import { useDropzone } from 'react-dropzone';
 import localforage from 'localforage';
 import { db } from '../lib/firebase';
 import { collection, query, where, onSnapshot, doc, setDoc, deleteDoc, writeBatch, serverTimestamp } from 'firebase/firestore';
-import { getPublicPath, getPublicUrl, copyTextAsync, describeError } from '../utils/shareLink';
+import { getPublicUrl, copyTextAsync, describeError } from '../utils/shareLink';
 
 export interface OfferLandingPage {
   id: string;
@@ -26,7 +25,6 @@ interface OfferDirectoryProps {
 }
 
 export default function OfferDirectory({ onShowToast, onBack, currentUser }: OfferDirectoryProps) {
-  const navigate = useNavigate();
   const [offers, setOffers] = useState<OfferLandingPage[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -136,148 +134,29 @@ export default function OfferDirectory({ onShowToast, onBack, currentUser }: Off
     setDeletingId(id);
   };
 
+  // Opens the landing page in a new tab on its own subdomain:
+  //   admin       -> https://<page-name>.<site>
+  //   normal user -> https://<page-name>-<unique-id>.<site>
   const handleOpenPage = async (offer: OfferLandingPage) => {
+    if (!currentUser?.uid) {
+      onShowToast('Please log in to open this landing page', 'error');
+      return;
+    }
+    // Open the tab right away (inside the click), otherwise the browser blocks it as a popup.
+    const tab = window.open('', '_blank');
+    if (!tab) {
+      onShowToast('Please allow pop-ups for this site, then click again', 'error');
+      return;
+    }
     try {
-      let htmlContent = offer.code;
-      const override = currentUser?.uid ? overrides[offer.id] : null;
-      
-      try {
-        const parser = new DOMParser();
-        const docObj = parser.parseFromString(htmlContent, 'text/html');
-        
-        // 1. Inject the gorgeous floating Back Button
-        const backButtonContainer = docObj.createElement('div');
-        backButtonContainer.id = 'lp-back-button-container';
-        backButtonContainer.setAttribute('style', "position: fixed; top: 16px; left: 16px; z-index: 2147483647; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; pointer-events: auto;");
-        backButtonContainer.innerHTML = `
-          <button id="lp-back-button-elem" onclick="if(window.opener){window.close();}else{window.location.href=window.location.origin+'/tools';}" style="display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; background: rgba(11, 19, 38, 0.9); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 9999px; color: #ffffff; cursor: pointer; box-shadow: 0 4px 20px rgba(0,0,0,0.4); transition: all 0.2s ease; outline: none; margin: 0; box-sizing: border-box; padding: 0;" onmouseover="this.style.background='rgba(23, 31, 51, 0.95)'; this.style.transform='translateY(-1px)'" onmouseout="this.style.background='rgba(11, 19, 38, 0.9)'; this.style.transform='translateY(0)'">
-            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
-          </button>
-        `;
-        docObj.body.appendChild(backButtonContainer);
-
-        // 2. Adjust link targets to open in the same tab (always)
-        const allAnchors = Array.from(docObj.querySelectorAll('a'));
-        allAnchors.forEach(a => {
-          const href = a.getAttribute('href');
-          // If override CTA exists, replace the URL
-          if (override?.customCtaLink && href && !href.startsWith('#')) {
-            a.setAttribute('href', override.customCtaLink);
-          }
-          // Force same tab
-          a.setAttribute('target', '_self');
-        });
-
-        // 3. Statically replace onClick handlers of buttons and other common clickable targets (excluding our back button)
-        const allButtons = Array.from(docObj.querySelectorAll('button:not(#lp-back-button-elem), [role="button"]:not(#lp-back-button-elem), .btn, .button, .cta, [id*="cta" i], [class*="cta" i]'));
-        allButtons.forEach(btn => {
-          if (override?.customCtaLink) {
-            if (btn.tagName === 'A') {
-              btn.setAttribute('href', override.customCtaLink);
-            } else {
-              btn.setAttribute('onclick', `window.location.href='${override.customCtaLink}'`);
-            }
-          }
-          // Ensure buttons that might have target="_blank" attributes are cleaned
-          btn.setAttribute('target', '_self');
-        });
-
-        // 4. Inject fail-safe script to force everything to open in the same tab and intercept other redirects
-        const scriptEl = docObj.createElement('script');
-        scriptEl.textContent = `
-          (function() {
-            const overrideUrl = ${override?.customCtaLink ? JSON.stringify(override.customCtaLink) : 'null'};
-            
-            function doRedirect(e) {
-              if (e.currentTarget.id === 'lp-back-button-elem') return;
-              const url = overrideUrl || e.currentTarget.getAttribute('href') || e.currentTarget.getAttribute('data-href');
-              if (url && !url.startsWith('#')) {
-                e.preventDefault();
-                e.stopPropagation();
-                window.location.href = url;
-              }
-            }
-
-            function init() {
-              // Intercept all anchor clicks to open in the same tab
-              document.querySelectorAll('a').forEach(a => {
-                if (a.id === 'lp-back-button-elem') return;
-                const href = a.getAttribute('href');
-                if (overrideUrl && href && !href.startsWith('#')) {
-                  a.href = overrideUrl;
-                }
-                // Force target _self
-                a.setAttribute('target', '_self');
-                a.target = '_self';
-                
-                a.addEventListener('click', function(e) {
-                  const currentHref = this.getAttribute('href');
-                  if (currentHref && !currentHref.startsWith('#')) {
-                    if (overrideUrl) {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      window.location.href = overrideUrl;
-                    }
-                  }
-                });
-              });
-
-              // Intercept clicks on all button-like elements to redirect in same window (except back button)
-              document.querySelectorAll('button:not(#lp-back-button-elem), [role="button"]:not(#lp-back-button-elem), input[type="button"], input[type="submit"], .btn, .button, .cta, [class*="btn"], [class*="button"], [class*="cta"]').forEach(btn => {
-                if (btn.id === 'lp-back-button-elem') return;
-                btn.removeAttribute('target');
-                btn.setAttribute('target', '_self');
-                if (overrideUrl) {
-                  btn.removeAttribute('onclick');
-                  btn.addEventListener('click', doRedirect);
-                }
-              });
-
-              // Intercept any direct form submits as well
-              document.querySelectorAll('form').forEach(form => {
-                if (overrideUrl) {
-                  form.addEventListener('submit', function(e) {
-                    e.preventDefault();
-                    window.location.href = overrideUrl;
-                  });
-                } else {
-                  form.setAttribute('target', '_self');
-                }
-              });
-            }
-
-            if (document.readyState === 'loading') {
-              document.addEventListener('DOMContentLoaded', init);
-            } else {
-              init();
-            }
-          })();
-        `;
-        docObj.body.appendChild(scriptEl);
-        
-        htmlContent = docObj.documentElement.outerHTML;
-      } catch (parseError) {
-        console.error("Error formatting landing page HTML:", parseError);
-      }
-      
-      if (currentUser?.uid) {
-        const displayTitle = overrides[offer.id]?.customTitle || offer.title;
-        try {
-          // Same clean link as the Share button, so the address bar shows the real public URL.
-          const publicPath = await getPublicPath(currentUser.uid, offer.id, displayTitle, isAdmin);
-          navigate(publicPath, { state: { preview: true } });
-        } catch (linkErr) {
-          console.error('Falling back to preview link:', linkErr);
-          navigate(`/view/${currentUser.uid}/${offer.id}?preview=true`);
-        }
-      } else {
-        const blob = new Blob([htmlContent], { type: 'text/html' });
-        const url = URL.createObjectURL(blob);
-        window.open(url, '_blank');
-      }
-    } catch (e) {
-      console.error('Error opening page:', e);
-      onShowToast('Failed to open landing page', 'error');
+      const displayTitle = overrides[offer.id]?.customTitle || offer.title;
+      const url = await getPublicUrl(currentUser.uid, offer.id, displayTitle, isAdmin);
+      tab.opener = null;
+      tab.location.replace(url);
+    } catch (err) {
+      tab.close();
+      console.error('Error opening page:', err);
+      onShowToast(`Failed to open landing page: ${describeError(err)}`, 'error');
     }
   };
 
