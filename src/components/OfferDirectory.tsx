@@ -6,6 +6,7 @@ import { useDropzone } from 'react-dropzone';
 import localforage from 'localforage';
 import { db } from '../lib/firebase';
 import { collection, query, where, onSnapshot, doc, setDoc, deleteDoc, writeBatch, serverTimestamp } from 'firebase/firestore';
+import { getOrCreateShortId, buildShareUrl, copyTextAsync } from '../utils/shareLink';
 
 export interface OfferLandingPage {
   id: string;
@@ -270,6 +271,25 @@ export default function OfferDirectory({ onShowToast, onBack, currentUser }: Off
     } catch (e) {
       console.error('Error opening page:', e);
       onShowToast('Failed to open landing page', 'error');
+    }
+  };
+
+  // Copies the clean public link: https://<site>/p/<page-name>/<unique-id>
+  const handleCopyShareLink = async (offer: OfferLandingPage) => {
+    if (!currentUser?.uid) {
+      onShowToast('Please log in to create a shareable link', 'error');
+      return;
+    }
+    try {
+      const displayTitle = overrides[offer.id]?.customTitle || offer.title;
+      const urlPromise = getOrCreateShortId(currentUser.uid, offer.id).then((shortId) =>
+        buildShareUrl(window.location.origin, displayTitle, shortId)
+      );
+      const url = await copyTextAsync(urlPromise);
+      onShowToast(`Link copied: ${url}`, 'success');
+    } catch (err) {
+      console.error('Failed to create share link:', err);
+      onShowToast('Could not create the link. Please try again.', 'error');
     }
   };
 
@@ -550,9 +570,7 @@ export default function OfferDirectory({ onShowToast, onBack, currentUser }: Off
                           onClick={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
-                            const shareableLink = `${window.location.origin}/view/${currentUser.uid}/${offer.id}?preview=true`;
-                            navigator.clipboard.writeText(shareableLink);
-                            onShowToast('Shareable link copied to clipboard!', 'success');
+                            handleCopyShareLink(offer);
                           }}
                           className="p-1.5 rounded-lg bg-emerald-500/80 text-white opacity-100 lg:opacity-0 lg:group-hover:opacity-100 hover:bg-emerald-600 transition-all shadow-md active:scale-95 flex items-center justify-center"
                           title="Copy Shareable Link"
@@ -616,9 +634,7 @@ export default function OfferDirectory({ onShowToast, onBack, currentUser }: Off
                             onClick={(e) => {
                               e.preventDefault();
                               e.stopPropagation();
-                              const shareableLink = `${window.location.origin}/view/${currentUser.uid}/${offer.id}?preview=true`;
-                              navigator.clipboard.writeText(shareableLink);
-                              onShowToast('Shareable link copied to clipboard!', 'success');
+                              handleCopyShareLink(offer);
                             }}
                             className="flex items-center gap-1 text-[10px] font-bold text-emerald-400 hover:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 px-2 py-0.5 rounded transition-all shrink-0 cursor-pointer"
                             title="Copy Shareable Link"
