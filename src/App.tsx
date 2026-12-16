@@ -17,7 +17,7 @@ import { auth, db } from './lib/firebase';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { doc, getDoc, setDoc, updateDoc, onSnapshot, runTransaction } from 'firebase/firestore';
 import { isUserExpired } from './utils/userStatus';
-import { RESERVED_SLUGS } from './utils/shareLink';
+import { RESERVED_SLUGS, getLandingHostLabel } from './utils/shareLink';
 
 import { Loader2 } from 'lucide-react';
 
@@ -82,6 +82,14 @@ const INITIAL_SEEDED_RESULTS: UserAgentItem[] = [
 import OfferDirectoryPage from './pages/OfferDirectoryPage';
 
 export default function App() {
+  // <page>.uagenpro.cv : show only the public landing page, no app / login at all.
+  if (getLandingHostLabel()) {
+    return (
+      <BrowserRouter>
+        <PublicLPView />
+      </BrowserRouter>
+    );
+  }
   return (
     <BrowserRouter>
       <AppContent />
