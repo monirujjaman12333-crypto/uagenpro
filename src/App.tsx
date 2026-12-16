@@ -32,6 +32,7 @@ import AddressGeneratorPage from './pages/AddressGeneratorPage';
 import AdminPage from './pages/AdminPage';
 import PublicLPView from './pages/PublicLPView';
 import NameGeneratorPage from './pages/NameGeneratorPage';
+import PublicAILPView from './pages/PublicAILPView';
 
 // Seed realistic default results matching the user's design screenshots
 const SEED_TIMESTAMP = 1719878400000; // standard constant date
@@ -362,6 +363,7 @@ function AppContent() {
   const isPublicView =
     location.pathname.startsWith('/view/') ||
     location.pathname.startsWith('/p/') ||
+    location.pathname.startsWith('/ai/') ||
     isShortLink;
   const isDashboardRoute =
     location.pathname === '/tools' ||
@@ -480,12 +482,13 @@ function AppContent() {
         }
       />
 
+      {/* Public AI Landing Page View (/p/:uniqueSlug) & Legacy Public Links */}
+      <Route path="/ai/:slug/:uniqueId" element={<PublicAILPView />} />
+      <Route path="/p/:slug/:shortId" element={<PublicLPView />} />
+      <Route path="/p/:uniqueSlug" element={<PublicAILPView />} />
+
       {/* Public Shareable Landing Page View */}
       <Route path="/view/:userId/:offerId" element={<PublicLPView />} />
-
-      {/* Clean public link for CPA traffic: /<page-name>/<unique-id> (no login needed).
-          Existing fixed routes above always win over this one. */}
-      <Route path="/p/:slug/:shortId" element={<PublicLPView />} />
       <Route path="/:slug/:shortId" element={<PublicLPView />} />
       {/* Admin link: /<page-name> only (no id) */}
       <Route path="/:slug" element={<PublicLPView />} />
