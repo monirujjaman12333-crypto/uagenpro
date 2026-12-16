@@ -349,7 +349,8 @@ function AppContent() {
   // Public landing page links: /<page-name>/<unique-id> (also old /view/... and /p/... links)
   const pathParts = location.pathname.split('/').filter(Boolean);
   const isShortLink =
-    pathParts.length === 2 && !RESERVED_SLUGS.includes(pathParts[0]);
+    (pathParts.length === 1 || pathParts.length === 2) &&
+    !RESERVED_SLUGS.includes(pathParts[0]);
   const isPublicView =
     location.pathname.startsWith('/view/') ||
     location.pathname.startsWith('/p/') ||
@@ -478,6 +479,8 @@ function AppContent() {
           Existing fixed routes above always win over this one. */}
       <Route path="/p/:slug/:shortId" element={<PublicLPView />} />
       <Route path="/:slug/:shortId" element={<PublicLPView />} />
+      {/* Admin link: /<page-name> only (no id) */}
+      <Route path="/:slug" element={<PublicLPView />} />
 
       {/* Fallback Catch All redirect */}
       <Route
