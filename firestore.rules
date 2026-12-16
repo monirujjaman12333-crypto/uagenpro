@@ -144,6 +144,25 @@ service cloud.firestore {
       allow delete: if request.auth != null && resource.data.userId == request.auth.uid;
     }
 
+    // Admin Links (public links with NO unique id: /<page-name>)
+    // Maps a page name -> (admin user, landing page).
+    // - Anyone (no login) can READ ONE link by its exact name; nobody can LIST them.
+    // - Only admin / sub-admin can CREATE or DELETE, and only for themselves.
+    match /admin_links/{slug} {
+      allow get: if slug.matches('^[a-z0-9][a-z0-9-]{0,60}$');
+      allow list: if false;
+      allow create: if request.auth != null && (isAdmin() || isSubAdmin()) &&
+        slug.matches('^[a-z0-9][a-z0-9-]{0,60}$') &&
+        request.resource.data.keys().hasOnly(['userId', 'offerId', 'createdAt']) &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.offerId is string &&
+        request.resource.data.offerId.size() <= 128 &&
+        request.resource.data.createdAt == request.time &&
+        exists(/databases/$(database)/documents/landing_pages/$(request.resource.data.offerId));
+      allow update: if false;
+      allow delete: if request.auth != null && (isAdmin() || isSubAdmin());
+    }
+
     // Helper for validating offer landing page shape
     function isValidOfferLandingPage(data) {
       return data.keys().hasAll(['title', 'code', 'category', 'createdAt']) &&
@@ -214,6 +233,125 @@ service cloud.firestore {
           'cardName', 'siteUrl', 'email', 'note', 'updatedAt'
         ]);
       allow delete: if request.auth != null && isValidSavedCardId(cardId) && resource.data.userId == request.auth.uid;
+    }
+
+    // -------------------------------------------------------------------------
+    // AI LANDING PAGE CREATOR COLLECTIONS (Strict Multi-User Isolation)
+    // -------------------------------------------------------------------------
+    function isValidAiProjectId(id) {
+      return id is string && id.size() >= 6 && id.size() <= 64 && id.matches('^LP-[A-Z0-9]{6,20}$');
+    }
+
+    function isValidAiPublicSlug(slug) {
+      return slug is string && slug.size() >= 4 && slug.size() <= 112 && slug.matches('^[a-z0-9][a-z0-9-]*-[a-z0-9]{6}$');
+    }
+
+    function isValidAiProject(data, projectId) {
+      return data.keys().hasAll([
+          'projectId', 'ownerUid', 'offerName', 'html', 'css', 'js',
+          'ctaUrl', 'hasPlaceholderCta', 'images', 'aiHistory',
+          'status', 'publicSlug', 'publishedUrl', 'thumbnail',
+          'createdAt', 'updatedAt', 'publishedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'projectId', 'ownerUid', 'offerName', 'html', 'css', 'js',
+          'ctaUrl', 'hasPlaceholderCta', 'images', 'aiHistory',
+          'status', 'publicSlug', 'publishedUrl', 'thumbnail',
+          'createdAt', 'updatedAt', 'publishedAt'
+        ]) &&
+        data.projectId == projectId &&
+        data.ownerUid is string && data.ownerUid == request.auth.uid &&
+        data.offerName is string && data.offerName.size() >= 1 && data.offerName.size() <= 160 &&
+        data.html is string && data.html.size() <= 800000 &&
+        data.css is string && data.css.size() <= 200000 &&
+        data.js is string && data.js.size() <= 150000 &&
+        data.ctaUrl is string && data.ctaUrl.size() <= 500 &&
+        data.hasPlaceholderCta is bool &&
+        data.images is map &&
+        data.images.keys().hasOnly(['attachedImages']) &&
+        data.images.attachedImages is list &&
+        data.images.attachedImages.size() <= 3 &&
+        data.aiHistory is list && data.aiHistory.size() <= 40 &&
+        data.status in ['draft', 'published'] &&
+        (data.publicSlug == null || isValidAiPublicSlug(data.publicSlug)) &&
+        (data.publishedUrl == null || (data.publishedUrl is string && data.publishedUrl.size() <= 300)) &&
+        (data.thumbnail == null || (data.thumbnail is string && data.thumbnail.size() <= 350000));
+    }
+
+    function isValidAiPublishedPage(data, publicSlug) {
+      return data.keys().hasAll([
+          'publicSlug', 'projectId', 'ownerUid', 'offerName',
+          'html', 'css', 'js', 'images', 'status', 'publishedAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'publicSlug', 'projectId', 'ownerUid', 'offerName',
+          'html', 'css', 'js', 'images', 'status', 'publishedAt', 'updatedAt'
+        ]) &&
+        data.publicSlug == publicSlug &&
+        isValidAiProjectId(data.projectId) &&
+        data.ownerUid is string && data.ownerUid == request.auth.uid &&
+        data.offerName is string && data.offerName.size() >= 1 && data.offerName.size() <= 160 &&
+        data.html is string && data.html.size() <= 800000 &&
+        data.css is string && data.css.size() <= 200000 &&
+        data.js is string && data.js.size() <= 150000 &&
+        data.images is map &&
+        data.images.keys().hasOnly(['attachedImages']) &&
+        data.images.attachedImages is list &&
+        data.images.attachedImages.size() <= 3 &&
+        data.status == 'published';
+    }
+
+    // Private per-user AI landing page projects
+    match /user_landing_pages/{projectId} {
+      allow get: if request.auth != null &&
+        isValidAiProjectId(projectId) &&
+        resource.data.ownerUid == request.auth.uid;
+      allow list: if request.auth != null &&
+        resource.data.ownerUid == request.auth.uid;
+      allow create: if request.auth != null &&
+        isValidAiProjectId(projectId) &&
+        isValidAiProject(request.resource.data, projectId) &&
+        request.resource.data.status == 'draft' &&
+        request.resource.data.publicSlug == null &&
+        request.resource.data.publishedUrl == null &&
+        request.resource.data.publishedAt == null &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+      allow update: if request.auth != null &&
+        isValidAiProjectId(projectId) &&
+        resource.data.ownerUid == request.auth.uid &&
+        isValidAiProject(request.resource.data, projectId) &&
+        request.resource.data.ownerUid == resource.data.ownerUid &&
+        request.resource.data.projectId == resource.data.projectId &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.updatedAt == request.time;
+      allow delete: if request.auth != null &&
+        isValidAiProjectId(projectId) &&
+        resource.data.ownerUid == request.auth.uid;
+    }
+
+    // Public AI landing pages (read-only by exact publicSlug when published; never listable)
+    match /ai_published_pages/{publicSlug} {
+      allow get: if isValidAiPublicSlug(publicSlug) && resource.data.status == 'published';
+      allow list: if false;
+      allow create: if request.auth != null &&
+        isValidAiPublicSlug(publicSlug) &&
+        isValidAiPublishedPage(request.resource.data, publicSlug) &&
+        request.resource.data.publishedAt == request.time &&
+        request.resource.data.updatedAt == request.time &&
+        exists(/databases/$(database)/documents/user_landing_pages/$(request.resource.data.projectId)) &&
+        get(/databases/$(database)/documents/user_landing_pages/$(request.resource.data.projectId)).data.ownerUid == request.auth.uid;
+      allow update: if request.auth != null &&
+        isValidAiPublicSlug(publicSlug) &&
+        resource.data.ownerUid == request.auth.uid &&
+        isValidAiPublishedPage(request.resource.data, publicSlug) &&
+        request.resource.data.ownerUid == resource.data.ownerUid &&
+        request.resource.data.projectId == resource.data.projectId &&
+        request.resource.data.publishedAt == resource.data.publishedAt &&
+        request.resource.data.updatedAt == request.time;
+      allow delete: if request.auth != null &&
+        isValidAiPublicSlug(publicSlug) &&
+        resource.data.ownerUid == request.auth.uid;
     }
   }
 }
