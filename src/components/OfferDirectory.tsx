@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { Plus, Search, Upload, X, FileCode2, Image as ImageIcon, ExternalLink, Trash2, Edit, GripVertical, Share2 } from 'lucide-react';
+import { Plus, Search, Upload, X, FileCode2, Image as ImageIcon, ExternalLink, Trash2, Edit, GripVertical, Share2, Sparkles } from 'lucide-react';
 import { useDropzone } from 'react-dropzone';
 import localforage from 'localforage';
 import { db } from '../lib/firebase';
@@ -21,10 +22,13 @@ const CATEGORIES = ['All', 'Gift Card', 'Loan', 'Finance', 'Dating', 'Job', 'Ent
 interface OfferDirectoryProps {
   onShowToast: (message: string, type: 'success' | 'info' | 'error') => void;
   onBack?: () => void;
+  /** Shown inside the Landing Page tabs: the page header already has the title. */
+  embedded?: boolean;
   currentUser?: { uid: string; name: string; email: string; role: string } | null;
 }
 
-export default function OfferDirectory({ onShowToast, onBack, currentUser }: OfferDirectoryProps) {
+export default function OfferDirectory({ onShowToast, onBack, currentUser, embedded }: OfferDirectoryProps) {
+  const navigate = useNavigate();
   const [offers, setOffers] = useState<OfferLandingPage[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -134,29 +138,159 @@ export default function OfferDirectory({ onShowToast, onBack, currentUser }: Off
     setDeletingId(id);
   };
 
-  // Opens the landing page in a new tab on its own subdomain:
-  //   admin       -> https://<page-name>.<site>
-  //   normal user -> https://<page-name>-<unique-id>.<site>
   const handleOpenPage = async (offer: OfferLandingPage) => {
-    if (!currentUser?.uid) {
-      onShowToast('Please log in to open this landing page', 'error');
-      return;
-    }
-    // Open the tab right away (inside the click), otherwise the browser blocks it as a popup.
-    const tab = window.open('', '_blank');
-    if (!tab) {
-      onShowToast('Please allow pop-ups for this site, then click again', 'error');
-      return;
-    }
     try {
-      const displayTitle = overrides[offer.id]?.customTitle || offer.title;
-      const url = await getPublicUrl(currentUser.uid, offer.id, displayTitle, isAdmin);
-      tab.opener = null;
-      tab.location.replace(url);
-    } catch (err) {
-      tab.close();
-      console.error('Error opening page:', err);
-      onShowToast(`Failed to open landing page: ${describeError(err)}`, 'error');
+      let htmlContent = offer.code;
+      const override = currentUser?.uid ? overrides[offer.id] : null;
+      
+      try {
+        const parser = new DOMParser();
+        const docObj = parser.parseFromString(htmlContent, 'text/html');
+        
+        // 1. Inject the gorgeous floating Back Button
+        const backButtonContainer = docObj.createElement('div');
+        backButtonContainer.id = 'lp-back-button-container';
+        backButtonContainer.setAttribute('style', "position: fixed; top: 16px; left: 16px; z-index: 2147483647; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; pointer-events: auto;");
+        backButtonContainer.innerHTML = `
+          <button id="lp-back-button-elem" onclick="if(window.opener){window.close();}else{window.location.href=window.location.origin+'/tools';}" style="display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; background: rgba(11, 19, 38, 0.9); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 9999px; color: #ffffff; cursor: pointer; box-shadow: 0 4px 20px rgba(0,0,0,0.4); transition: all 0.2s ease; outline: none; margin: 0; box-sizing: border-box; padding: 0;" onmouseover="this.style.background='rgba(23, 31, 51, 0.95)'; this.style.transform='translateY(-1px)'" onmouseout="this.style.background='rgba(11, 19, 38, 0.9)'; this.style.transform='translateY(0)'">
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
+          </button>
+        `;
+        docObj.body.appendChild(backButtonContainer);
+
+        // 2. Adjust link targets to open in the same tab (always)
+        const allAnchors = Array.from(docObj.querySelectorAll('a'));
+        allAnchors.forEach(a => {
+          const href = a.getAttribute('href');
+          // If override CTA exists, replace the URL
+          if (override?.customCtaLink && href && !href.startsWith('#')) {
+            a.setAttribute('href', override.customCtaLink);
+          }
+          // Force same tab
+          a.setAttribute('target', '_self');
+        });
+
+        // 3. Statically replace onClick handlers of buttons and other common clickable targets (excluding our back button)
+        const allButtons = Array.from(docObj.querySelectorAll('button:not(#lp-back-button-elem), [role="button"]:not(#lp-back-button-elem), .btn, .button, .cta, [id*="cta" i], [class*="cta" i]'));
+        allButtons.forEach(btn => {
+          if (override?.customCtaLink) {
+            if (btn.tagName === 'A') {
+              btn.setAttribute('href', override.customCtaLink);
+            } else {
+              btn.setAttribute('onclick', `window.location.href='${override.customCtaLink}'`);
+            }
+          }
+          // Ensure buttons that might have target="_blank" attributes are cleaned
+          btn.setAttribute('target', '_self');
+        });
+
+        // 4. Inject fail-safe script to force everything to open in the same tab and intercept other redirects
+        const scriptEl = docObj.createElement('script');
+        scriptEl.textContent = `
+          (function() {
+            const overrideUrl = ${override?.customCtaLink ? JSON.stringify(override.customCtaLink) : 'null'};
+            
+            function doRedirect(e) {
+              if (e.currentTarget.id === 'lp-back-button-elem') return;
+              const url = overrideUrl || e.currentTarget.getAttribute('href') || e.currentTarget.getAttribute('data-href');
+              if (url && !url.startsWith('#')) {
+                e.preventDefault();
+                e.stopPropagation();
+                window.location.href = url;
+              }
+            }
+
+            function init() {
+              // Intercept all anchor clicks to open in the same tab
+              document.querySelectorAll('a').forEach(a => {
+                if (a.id === 'lp-back-button-elem') return;
+                const href = a.getAttribute('href');
+                if (overrideUrl && href && !href.startsWith('#')) {
+                  a.href = overrideUrl;
+                }
+                // Force target _self
+                a.setAttribute('target', '_self');
+                a.target = '_self';
+                
+                a.addEventListener('click', function(e) {
+                  const currentHref = this.getAttribute('href');
+                  if (currentHref && !currentHref.startsWith('#')) {
+                    if (overrideUrl) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      window.location.href = overrideUrl;
+                    }
+                  }
+                });
+              });
+
+              // Intercept clicks on all button-like elements to redirect in same window (except back button)
+              document.querySelectorAll('button:not(#lp-back-button-elem), [role="button"]:not(#lp-back-button-elem), input[type="button"], input[type="submit"], .btn, .button, .cta, [class*="btn"], [class*="button"], [class*="cta"]').forEach(btn => {
+                if (btn.id === 'lp-back-button-elem') return;
+                btn.removeAttribute('target');
+                btn.setAttribute('target', '_self');
+                if (overrideUrl) {
+                  btn.removeAttribute('onclick');
+                  btn.addEventListener('click', doRedirect);
+                }
+              });
+
+              // Intercept any direct form submits as well
+              document.querySelectorAll('form').forEach(form => {
+                if (overrideUrl) {
+                  form.addEventListener('submit', function(e) {
+                    e.preventDefault();
+                    window.location.href = overrideUrl;
+                  });
+                } else {
+                  form.setAttribute('target', '_self');
+                }
+              });
+            }
+
+            if (document.readyState === 'loading') {
+              document.addEventListener('DOMContentLoaded', init);
+            } else {
+              init();
+            }
+          })();
+        `;
+        docObj.body.appendChild(scriptEl);
+        
+        htmlContent = docObj.documentElement.outerHTML;
+      } catch (parseError) {
+        console.error("Error formatting landing page HTML:", parseError);
+      }
+      
+      if (currentUser?.uid) {
+        const displayTitle = overrides[offer.id]?.customTitle || offer.title;
+        // Open the tab immediately (before any await) so the popup blocker doesn't stop it.
+        const newTab = window.open('', '_blank');
+        try {
+          // Same link as the Share button: https://<page-name>.uagenpro.cv
+          const publicUrl = await getPublicUrl(currentUser.uid, offer.id, displayTitle, isAdmin);
+          if (newTab) {
+            newTab.location.href = publicUrl;
+          } else {
+            window.open(publicUrl, '_blank');
+          }
+        } catch (linkErr) {
+          console.error('Falling back to preview link:', linkErr);
+          const fallback = `${window.location.origin}/view/${currentUser.uid}/${offer.id}?preview=true`;
+          if (newTab) {
+            newTab.location.href = fallback;
+          } else {
+            window.open(fallback, '_blank');
+          }
+        }
+      } else {
+        const blob = new Blob([htmlContent], { type: 'text/html' });
+        const url = URL.createObjectURL(blob);
+        window.open(url, '_blank');
+      }
+    } catch (e) {
+      console.error('Error opening page:', e);
+      onShowToast('Failed to open landing page', 'error');
     }
   };
 
@@ -291,7 +425,7 @@ export default function OfferDirectory({ onShowToast, onBack, currentUser }: Off
   return (
     <div className="flex flex-col bg-[#0b1326]/50 rounded-2xl border border-white/5 shadow-2xl relative mb-10">
       {/* Header */}
-      <div className="shrink-0 p-6 sm:p-8 border-b border-white/5 bg-[#0b1326]/80 flex flex-col sm:flex-row gap-6 justify-between items-start sm:items-center relative z-10">
+      <div className={`shrink-0 p-6 sm:p-8 border-b border-white/5 bg-[#0b1326]/80 flex flex-col sm:flex-row gap-6 justify-between items-start sm:items-center relative z-10`}>
         <div className="flex items-center gap-4">
           {onBack && (
             <button
@@ -311,15 +445,26 @@ export default function OfferDirectory({ onShowToast, onBack, currentUser }: Off
             </p>
           </div>
         </div>
-        {isAdmin && (
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          {!embedded && (
           <button
-            onClick={() => setIsModalOpen(true)}
-            className="shrink-0 flex items-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-[#f59e0b] to-[#ec4899] hover:from-[#d97706] hover:to-[#db2777] text-white font-bold transition-all shadow-lg hover:shadow-xl hover:-translate-y-0.5 active:translate-y-0"
+            onClick={() => navigate('/tools/ai-landing')}
+            className="shrink-0 flex items-center gap-2 px-6 py-3 rounded-xl bg-[#131b2e] border border-[#f59e0b]/40 hover:bg-[#f59e0b]/10 text-[#f59e0b] font-bold transition-all shadow-lg hover:-translate-y-0.5 active:translate-y-0"
           >
-            <Plus className="w-5 h-5" />
-            <span>Add Landing Page</span>
+            <Sparkles className="w-5 h-5" />
+            <span>Create with AI</span>
           </button>
-        )}
+          )}
+          {isAdmin && (
+            <button
+              onClick={() => setIsModalOpen(true)}
+              className="shrink-0 flex items-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-[#f59e0b] to-[#ec4899] hover:from-[#d97706] hover:to-[#db2777] text-white font-bold transition-all shadow-lg hover:shadow-xl hover:-translate-y-0.5 active:translate-y-0"
+            >
+              <Plus className="w-5 h-5" />
+              <span>Add Landing Page</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Filters & Search */}
