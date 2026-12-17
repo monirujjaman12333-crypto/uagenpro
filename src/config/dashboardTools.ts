@@ -124,7 +124,9 @@ export const DASHBOARD_TOOLS: DashboardToolItem[] = [
  * Returns the matching tool metadata for a given pathname, or undefined on /tools overview.
  */
 export function findDashboardToolByPath(pathname: string): DashboardToolItem | undefined {
+  // The AI landing page builder belongs to the "Landing Page" tool
+  const effectivePath = pathname.startsWith('/tools/ai-landing') ? '/tools/offer-directory' : pathname;
   return DASHBOARD_TOOLS.find(
-    (tool) => pathname === tool.path || pathname.startsWith(`${tool.path}/`)
+    (tool) => effectivePath === tool.path || effectivePath.startsWith(`${tool.path}/`)
   );
 }
