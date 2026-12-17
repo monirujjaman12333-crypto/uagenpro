@@ -59,7 +59,21 @@ export default function PublicLPView() {
         // 1b. Resolve short link (/p/<name>/<id>) to the owner + landing page
         let userId = params.userId as string;
         let offerId = params.offerId as string;
-        if (shortId || adminSlug || hostLabel) {
+        // AI-built page published from the AI builder (published_sites/<id>)
+        let siteData: any = null;
+        if (hostLabel) {
+          const siteIdPart = hostLabel.split('-').pop() || '';
+          if (/^[a-z0-9]{10}$/.test(siteIdPart)) {
+            try {
+              const siteSnap = await getDoc(doc(db, 'published_sites', siteIdPart));
+              if (siteSnap.exists()) siteData = siteSnap.data();
+            } catch (e) {
+              console.warn('published_sites lookup failed:', e);
+            }
+          }
+        }
+
+        if (!siteData && (shortId || adminSlug || hostLabel)) {
           let linkSnap: any;
           if (hostLabel) {
             // <page-name>-<10 char id>  => user link ; otherwise <page-name> => admin link
@@ -91,40 +105,48 @@ export default function PublicLPView() {
           offerId = linkData.offerId;
         }
 
-        // 2. Fetch Global Landing Page
-        const offerDocRef = doc(db, 'landing_pages', offerId);
-        const offerDocSnap = await getDoc(offerDocRef);
-
-        if (!offerDocSnap.exists()) {
-          if (active) {
-            if (!hasCache) {
-              setError('Landing page not found. It may have been deleted by the admin.');
-            }
-            setLoading(false);
-          }
-          return;
-        }
-
-        const offerData = offerDocSnap.data();
-        let htmlContent = offerData.code || '';
-        const category = offerData.category || '';
-        const baseTitle = offerData.title || 'Landing Page';
-
-        // 3. Fetch User Override Settings (Title, CTA Link)
-        const overrideDocId = `${userId}_${offerId}`;
-        const overrideDocRef = doc(db, 'user_offers', overrideDocId);
-        const overrideDocSnap = await getDoc(overrideDocRef);
-
-        let customTitle = baseTitle;
+        let htmlContent = '';
+        let customTitle = 'Landing Page';
         let customCtaLink = '';
 
-        if (overrideDocSnap.exists()) {
-          const overrideData = overrideDocSnap.data();
-          if (overrideData.customTitle) {
-            customTitle = overrideData.customTitle;
+        if (siteData) {
+          // AI-built page: html + title + CTA link are stored together
+          htmlContent = siteData.html || '';
+          customTitle = siteData.title || customTitle;
+          customCtaLink = /^https?:\/\//i.test(siteData.ctaLink || '') ? siteData.ctaLink : '';
+        } else {
+          // 2. Fetch Global Landing Page
+          const offerDocRef = doc(db, 'landing_pages', offerId);
+          const offerDocSnap = await getDoc(offerDocRef);
+
+          if (!offerDocSnap.exists()) {
+            if (active) {
+              if (!hasCache) {
+                setError('Landing page not found. It may have been deleted by the admin.');
+              }
+              setLoading(false);
+            }
+            return;
           }
-          if (overrideData.customCtaLink) {
-            customCtaLink = overrideData.customCtaLink;
+
+          const offerData = offerDocSnap.data();
+          htmlContent = offerData.code || '';
+          const baseTitle = offerData.title || 'Landing Page';
+          customTitle = baseTitle;
+
+          // 3. Fetch User Override Settings (Title, CTA Link)
+          const overrideDocId = `${userId}_${offerId}`;
+          const overrideDocRef = doc(db, 'user_offers', overrideDocId);
+          const overrideDocSnap = await getDoc(overrideDocRef);
+
+          if (overrideDocSnap.exists()) {
+            const overrideData = overrideDocSnap.data();
+            if (overrideData.customTitle) {
+              customTitle = overrideData.customTitle;
+            }
+            if (overrideData.customCtaLink) {
+              customCtaLink = overrideData.customCtaLink;
+            }
           }
         }
 
@@ -160,7 +182,7 @@ export default function PublicLPView() {
             backButtonContainer.id = 'lp-back-button-container';
             backButtonContainer.setAttribute('style', "position: fixed; top: 16px; left: 16px; z-index: 2147483647; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; pointer-events: auto;");
             backButtonContainer.innerHTML = `
-              <button id="lp-back-button-elem" onclick="if(window.opener){window.close();}else if(window.parent && window.parent.opener){window.parent.close();}else if(window.parent && window.parent !== window){window.parent.location.href=window.parent.location.origin+'/tools/offer-directory';}else{window.location.href=window.location.origin+'/tools/offer-directory';}" style="display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; background: rgba(11, 19, 38, 0.9); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 9999px; color: #ffffff; cursor: pointer; box-shadow: 0 4px 20px rgba(0,0,0,0.4); transition: all 0.2s ease; outline: none; margin: 0; box-sizing: border-box; padding: 0;" onmouseover="this.style.background='rgba(23, 31, 51, 0.95)'; this.style.transform='translateY(-1px)'" onmouseout="this.style.background='rgba(11, 19, 38, 0.9)'; this.style.transform='translateY(0)'">
+              <button id="lp-back-button-elem" onclick="if(window.opener){window.close();}else if(window.parent && window.parent.opener){window.parent.close();}else if(window.parent && window.parent !== window){window.parent.location.href=window.parent.location.origin+'/tools/offer-directory?tab=offers';}else{window.location.href=window.location.origin+'/tools/offer-directory?tab=offers';}" style="display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; background: rgba(11, 19, 38, 0.9); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 9999px; color: #ffffff; cursor: pointer; box-shadow: 0 4px 20px rgba(0,0,0,0.4); transition: all 0.2s ease; outline: none; margin: 0; box-sizing: border-box; padding: 0;" onmouseover="this.style.background='rgba(23, 31, 51, 0.95)'; this.style.transform='translateY(-1px)'" onmouseout="this.style.background='rgba(11, 19, 38, 0.9)'; this.style.transform='translateY(0)'">
                 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
               </button>
             `;
