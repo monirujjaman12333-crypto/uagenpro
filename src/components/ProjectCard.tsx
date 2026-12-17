@@ -9,6 +9,8 @@ interface ProjectCardProps {
   live: boolean;
   updatedAt: number;
   disabled: boolean;
+  /** Public link of a published page. Empty for drafts. */
+  url: string;
   onOpen: () => void;
   onShare: () => void;
   onEdit: () => void;
@@ -28,6 +30,8 @@ export default function ProjectCard(p: ProjectCardProps) {
     return () => observer.disconnect();
   }, []);
 
+  const overlay = 'absolute inset-0 flex items-center justify-center text-white bg-black/0 hover:bg-black/40 focus-visible:bg-black/40';
+  const openIcon = <ExternalLink className="w-8 h-8 opacity-0 group-hover:opacity-100" />;
   const iconButton = 'p-2 rounded-lg text-white shadow-lg';
 
   return (
@@ -43,14 +47,15 @@ export default function ProjectCard(p: ProjectCardProps) {
           className="absolute top-0 left-0 w-[1280px] h-[960px] origin-top-left pointer-events-none"
           style={{ transform: `scale(${scale})` }}
         />
-        <button
-          onClick={p.onOpen}
-          disabled={p.disabled}
-          aria-label={`Open ${p.title} in the builder`}
-          className="absolute inset-0 flex items-center justify-center text-white bg-black/0 hover:bg-black/40 focus-visible:bg-black/40"
-        >
-          <ExternalLink className="w-8 h-8 opacity-0 group-hover:opacity-100" />
-        </button>
+        {p.url ? (
+          <a href={p.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${p.title} in a new tab`} className={overlay}>
+            {openIcon}
+          </a>
+        ) : (
+          <button onClick={p.onOpen} disabled={p.disabled} aria-label={`Open ${p.title} in the builder`} className={overlay}>
+            {openIcon}
+          </button>
+        )}
         <span className={`absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-black/80 text-xs font-bold ${p.live ? 'text-emerald-400' : 'text-white'}`}>
           {p.status}
         </span>

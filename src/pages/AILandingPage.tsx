@@ -675,6 +675,7 @@ export default function AILandingPage({ currentUser, onShowToast }: AILandingPag
                   html={s.html}
                   status={statusOf(s)}
                   live={s.published}
+                  url={s.published ? buildSiteUrl(s.id, s.title) : ''}
                   updatedAt={s.updatedAt}
                   disabled={generating || busy !== null}
                   onOpen={() => openSite(s)}
