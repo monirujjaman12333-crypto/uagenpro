@@ -45,6 +45,7 @@ import {
   titleFromHtml,
   fileToReferenceImage,
 } from '../utils/aiLanding';
+import ProjectCard from '../components/ProjectCard';
 import OfferDirectory from '../components/OfferDirectory';
 
 interface SiteDoc {
@@ -90,6 +91,7 @@ export default function AILandingPage({ currentUser, onShowToast }: AILandingPag
   const setMainTab = (t: MainTab) => setParams(t === 'generate' ? {} : { tab: t }, { replace: true });
   const [projectSearch, setProjectSearch] = useState('');
   const [projectFilter, setProjectFilter] = useState<'all' | 'published' | 'draft'>('all');
+  const [editing, setEditing] = useState<{ id: string; title: string; ctaLink: string } | null>(null);
   const [image, setImage] = useState('');
   const fileRef = useRef<HTMLInputElement | null>(null);
 
@@ -421,6 +423,70 @@ export default function AILandingPage({ currentUser, onShowToast }: AILandingPag
     }
   };
 
+  // ---- card actions (My Projects) ----
+  const shareSite = async (site: SiteDoc) => {
+    if (!site.published) {
+      setEditing({ id: site.id, title: site.title, ctaLink: site.ctaLink });
+      onShowToast('Publish this page first to get its link.', 'info');
+      return;
+    }
+    const url = buildSiteUrl(site.id, site.title);
+    try {
+      await navigator.clipboard.writeText(url);
+      onShowToast('Link copied!', 'success');
+    } catch {
+      window.prompt('Copy this link:', url);
+    }
+  };
+
+  const republish = async () => {
+    const site = sites.find((s) => s.id === editing?.id);
+    if (!uid || !editing || !site) return;
+    const newTitle = editing.title.trim().slice(0, 200);
+    const cta = editing.ctaLink.trim();
+    if (!newTitle) {
+      onShowToast('Add a page title.', 'error');
+      return;
+    }
+    if (!isValidCtaUrl(cta)) {
+      onShowToast('Add your CTA link first (it must start with https://).', 'error');
+      return;
+    }
+    const { id, ...data } = site;
+    const now = Date.now();
+    setBusy('publishing');
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'published_sites', id), {
+        ownerId: uid,
+        title: newTitle,
+        html: site.html,
+        ctaLink: cta,
+        publishedAt: now,
+      });
+      batch.set(doc(db, 'user_sites', id), {
+        ...data,
+        title: newTitle,
+        ctaLink: cta,
+        published: true,
+        updatedAt: now,
+        publishedAt: now,
+      });
+      await batch.commit();
+      if (id === activeId) {
+        setTitle(newTitle);
+        setCtaLink(cta);
+      }
+      setEditing(null);
+      onShowToast('Published! The live page can take up to a minute to refresh.', 'success');
+    } catch (err: any) {
+      console.error('Republish failed:', err);
+      onShowToast(`Publish failed: ${err?.message || err}`, 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+
   if (!currentUser) return null;
 
   const limitReached = !!quota && quota.used >= quota.limit;
@@ -601,26 +667,73 @@ export default function AILandingPage({ currentUser, onShowToast }: AILandingPag
               No projects match this search or filter.
             </p>
           ) : (
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
               {shownSites.map((s) => (
-                <div key={s.id} className="flex items-center gap-2 rounded-2xl border border-white/10 bg-[#131b2e] p-4 hover:border-[#8b5cf6]/50">
-                  <button onClick={() => openSite(s)} disabled={generating} className="min-w-0 flex-1 text-left">
-                    <span className="block font-semibold text-white truncate">{s.title}</span>
-                    <span className="block text-xs text-[#c2c6d6]/60 mt-1">
-                      <span className={s.published ? 'text-emerald-400' : ''}>{statusOf(s)}</span>, {new Date(s.updatedAt).toLocaleDateString()}
-                    </span>
-                  </button>
-                  <button
-                    onClick={() => removeSite(s)}
-                    aria-label={`Delete ${s.title}`}
-                    className="p-2 rounded-lg text-[#c2c6d6]/40 hover:text-red-400 hover:bg-red-500/10"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
+                <ProjectCard
+                  key={s.id}
+                  title={s.title}
+                  html={s.html}
+                  status={statusOf(s)}
+                  live={s.published}
+                  updatedAt={s.updatedAt}
+                  disabled={generating || busy !== null}
+                  onOpen={() => openSite(s)}
+                  onShare={() => shareSite(s)}
+                  onEdit={() => setEditing({ id: s.id, title: s.title, ctaLink: s.ctaLink })}
+                  onDelete={() => removeSite(s)}
+                />
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {editing && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/70"
+          onKeyDown={(e) => e.key === 'Escape' && setEditing(null)}
+        >
+          <div role="dialog" aria-modal="true" aria-label="Edit page" className="w-full max-w-md rounded-2xl border border-white/10 bg-[#131b2e] p-5 flex flex-col gap-4">
+            <h2 className="text-lg font-bold text-white">Edit page</h2>
+            <label className="flex flex-col gap-1 text-xs text-[#c2c6d6]/70">
+              Page title
+              <input
+                autoFocus
+                value={editing.title}
+                maxLength={120}
+                onChange={(e) => setEditing({ ...editing, title: e.target.value })}
+                className="rounded-lg bg-[#0b1326] border border-white/10 px-3 py-2 text-sm text-white focus:outline-none focus:border-[#8b5cf6]/60"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-xs text-[#c2c6d6]/70">
+              CTA link
+              <input
+                value={editing.ctaLink}
+                placeholder="https://your-offer-link.com"
+                onChange={(e) => setEditing({ ...editing, ctaLink: e.target.value })}
+                className="rounded-lg bg-[#0b1326] border border-white/10 px-3 py-2 text-sm text-white focus:outline-none focus:border-[#8b5cf6]/60"
+              />
+            </label>
+            <button
+              onClick={() => {
+                const site = sites.find((s) => s.id === editing.id);
+                setEditing(null);
+                if (site) openSite(site);
+              }}
+              className="self-start text-xs font-bold text-[#ec4899] hover:underline"
+            >
+              Change the design in the builder
+            </button>
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setEditing(null)} className="px-4 py-2 rounded-lg text-sm font-bold text-[#c2c6d6] hover:bg-white/5">
+                Cancel
+              </button>
+              <button onClick={republish} disabled={busy !== null} className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold disabled:opacity-40 ${gradient}`}>
+                {busy === 'publishing' && <Loader2 className="w-4 h-4 animate-spin" />}
+                {sites.find((s) => s.id === editing.id)?.published ? 'Republish' : 'Publish'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
