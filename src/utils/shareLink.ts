@@ -30,7 +30,7 @@ export function canUseSubdomainLinks(): boolean {
 }
 
 // First path segments the app already uses. A landing page name must never equal one of these.
-export const RESERVED_SLUGS = ['tools', 'admin', 'login', 'view', 'p', 'assets', 'ai'];
+export const RESERVED_SLUGS = ['tools', 'admin', 'login', 'view', 'p', 'assets', 'api', 'www'];
 
 /** Turns a landing page title into a URL-friendly name, e.g. "Gift Card $500!" -> "gift-card-500". */
 export function slugify(title: string): string {
@@ -217,4 +217,13 @@ export async function copyTextAsync(textPromise: Promise<string>): Promise<strin
     document.body.removeChild(ta);
   }
   return text;
+}
+
+/**
+ * Public link of an AI-built page (user_sites / published_sites): https://<page-name>-<id>.uagenpro.cv
+ * Only the <id> part (last 10 characters) is used to find the page, so the name part may change
+ * without breaking older links.
+ */
+export function buildSiteUrl(siteId: string, title: string): string {
+  return `https://${slugify(title)}-${siteId}.${LANDING_BASE_DOMAIN}`;
 }
